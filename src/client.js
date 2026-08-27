@@ -273,36 +273,39 @@ return {
         return () => { alive = false }
       }, [props.root])
 
-      // restore the saved scroll position; keep re-applying while the content
-      // is still growing (deep directories load asynchronously) until the
-      // target is reachable — then stop, so user scrolling is never fought.
+      // restore the saved scroll position; keep re-applying for a bounded
+      // number of frames while deep directories load asynchronously, until
+      // the target is reachable — then stop so user scrolling is never fought.
       React.useEffect(() => {
         const el = elRef.current
-        if (!el || loading) return
+        if (!el) return
         const top = typeof props.initialScroll === 'number' ? props.initialScroll : 0
         if (top <= 0) {
           restoredRef.current = true
           return
         }
+        let raf = null
+        let frames = 0
         const apply = () => {
-          if (restoredRef.current) return
-          const max = el.scrollHeight - el.clientHeight
-          if (max <= 0) return
-          if (top < max) {
-            el.scrollTop = top
+          if (restoredRef.current || frames >= 300) {
             restoredRef.current = true
-          } else {
+            return
+          }
+          frames++
+          const max = el.scrollHeight - el.clientHeight
+          if (max > 0) {
+            if (top < max) {
+              el.scrollTop = top
+              restoredRef.current = true
+              return
+            }
             el.scrollTop = max
           }
+          raf = requestAnimationFrame(apply)
         }
-        apply()
-        let ro = null
-        try {
-          ro = new ResizeObserver(apply)
-          ro.observe(el)
-        } catch (err) { /* ResizeObserver unavailable: single apply only */ }
-        return () => { if (ro) ro.disconnect() }
-      }, [loading])
+        raf = requestAnimationFrame(apply)
+        return () => { if (raf !== null) cancelAnimationFrame(raf) }
+      }, [])
 
       let content
       if (loading) content = React.createElement('div', { className: 'dsw-tree-loading' }, '加载中…')
