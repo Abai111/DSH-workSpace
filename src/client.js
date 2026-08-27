@@ -167,10 +167,18 @@ return {
         })
       }
 
+      // On mount, an expanded (restored) directory — or one with cached
+      // entries — must load its children immediately, or the row would show
+      // the '…' placeholder forever.
+      React.useEffect(() => {
+        if (isDir && (props.expanded === true || childrenCache.has(node.path))) loadChildren()
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [])
+
       const toggle = (ev) => {
         if (ev) ev.stopPropagation()
         if (!isDir) return
-        if (children === null && !loading && !childrenCache.has(node.path)) loadChildren()
+        if (children === null && !loading) loadChildren()
         props.onToggle(node.path)
       }
       const onRowClick = () => {
