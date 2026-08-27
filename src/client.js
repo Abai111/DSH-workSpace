@@ -10,7 +10,10 @@
 //     node), matching the workspace import view.
 //   - interaction: single click on the arrow toggles a folder; a single row
 //     click selects; double-click toggles folders and opens files in the
-//     in-panel preview/editor (tab chips switch between tree and files).
+//     in-panel preview/editor (tab chips switch between tree and files; each
+//     file chip carries its own close button).
+//   - persistence: panel open state, width, expanded folders, open files and
+//     the active view survive panel close/reopen and page reloads (localStorage).
 // Colors follow the official DSH theme tokens (Theme.listTokens + product css).
 return {
   apply(ctx) {
@@ -21,6 +24,28 @@ return {
     const PANEL_MIN = 200
     const PANEL_MAX = 560
     const PANEL_DEFAULT = 280
+    const STORAGE_KEY = 'dsw-workspace-tree:v1'
+
+    // module-level caches: directory listings survive component remounts
+    const childrenCache = new Map() // path -> { entries?, error? }
+    const initialState = loadState() // read once per client run
+
+    function loadState() {
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY)
+        if (!raw) return null
+        const data = JSON.parse(raw)
+        if (!data || typeof data !== 'object') return null
+        return data
+      } catch (err) {
+        return null
+      }
+    }
+    function saveState(state) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+      } catch (err) { /* storage unavailable: keep running without persistence */ }
+    }
 
     // ---- static styles (auto-removed when the Client run stops) ----
     ctx.effect(() => styles.insert(`
@@ -108,23 +133,32 @@ return {
     const ICON_FILE = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'
     const ICON_FOLDERTREE = 'M8 5H6a2 2 0 0 0-2 2v9m4-6h12m-12 8h6m2-14h4a2 2 0 0 1 2 2v2m0 0v8a2 2 0 0 1-2 2h-4'
 
-    // ---- one tree node (lazy children) ----
+    // ---- one tree node (expansion lifted to the controller) ----
     function TreeNode(props) {
       const node = props.node
       const isDir = node.type === 'directory'
-      const [expanded, setExpanded] = React.useState(false)
+      const expanded = props.expanded === true
       const [children, setChildren] = React.useState(null)
       const [loading, setLoading] = React.useState(false)
       const [error, setError] = React.useState(null)
 
       const loadChildren = () => {
+        const cached = childrenCache.get(node.path)
+        if (cached) {
+          setChildren(cached.entries || [])
+          if (cached.error) setError(cached.error)
+          return
+        }
         if (children !== null || loading) return
         setLoading(true)
         host.call('tree.list', { path: node.path }).then((res) => {
           if (res && res.error) {
             setError(res.error)
+            childrenCache.set(node.path, { error: res.error, entries: [] })
           } else {
-            setChildren((res && res.entries) || [])
+            const entries = (res && res.entries) || []
+            setChildren(entries)
+            childrenCache.set(node.path, { entries })
           }
           setLoading(false)
         }).catch((err) => {
@@ -136,8 +170,8 @@ return {
       const toggle = (ev) => {
         if (ev) ev.stopPropagation()
         if (!isDir) return
-        if (children === null && !loading) loadChildren()
-        setExpanded(!expanded)
+        if (children === null && !loading && !childrenCache.has(node.path)) loadChildren()
+        props.onToggle(node.path)
       }
       const onRowClick = () => {
         // single click only selects the row
@@ -177,7 +211,10 @@ return {
           children.map((child) => React.createElement(TreeNode, {
             key: child.path,
             node: child,
+            expanded: props.expandedPaths.indexOf(child.path) !== -1,
+            expandedPaths: props.expandedPaths,
             selected: props.selected === child.path,
+            onToggle: props.onToggle,
             onSelect: props.onSelect,
             onOpen: props.onOpen,
           }))))
@@ -194,13 +231,25 @@ return {
 
       React.useEffect(() => {
         let alive = true
+        const cached = childrenCache.get(props.root)
+        if (cached) {
+          if (cached.error) setError(cached.error)
+          setChildren(cached.entries || [])
+          return () => { alive = false }
+        }
         setLoading(true)
         setError(null)
         setChildren(null)
         host.call('tree.list', { path: props.root }).then((res) => {
           if (!alive) return
-          if (res && res.error) setError(res.error)
-          else setChildren((res && res.entries) || [])
+          if (res && res.error) {
+            setError(res.error)
+            childrenCache.set(props.root, { error: res.error, entries: [] })
+          } else {
+            const entries = (res && res.entries) || []
+            setChildren(entries)
+            childrenCache.set(props.root, { entries })
+          }
           setLoading(false)
         }).catch((err) => {
           if (!alive) return
@@ -218,7 +267,10 @@ return {
         children.map((child) => React.createElement(TreeNode, {
           key: child.path,
           node: child,
+          expanded: props.expandedPaths.indexOf(child.path) !== -1,
+          expandedPaths: props.expandedPaths,
           selected: props.selected === child.path,
+          onToggle: props.onToggle,
           onSelect: props.onSelect,
           onOpen: props.onOpen,
         })))
@@ -269,17 +321,64 @@ return {
 
     // ---- the controller: toggle button + fixed panel ----
     function TreePanelController() {
-      const [open, setOpen] = React.useState(false)
-      const [width, setWidth] = React.useState(PANEL_DEFAULT)
+      const saved = initialState
+      const [open, setOpen] = React.useState(saved ? saved.open === true : false)
+      const [width, setWidth] = React.useState(
+        saved && typeof saved.width === 'number' ? clampWidth(saved.width) : PANEL_DEFAULT)
       const [sessionId, setSessionId] = React.useState(undefined)
       const [root, setRoot] = React.useState(null)
       const [left, setLeft] = React.useState(0)
       const [selected, setSelected] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [revision, setRevision] = React.useState(0)
-      // editor state: open files + active view ('tree' or a file path)
-      const [openFiles, setOpenFiles] = React.useState([])
-      const [activeView, setActiveView] = React.useState('tree')
+      const [expandedPaths, setExpandedPaths] = React.useState(
+        saved && Array.isArray(saved.expanded) ? saved.expanded.filter((p) => typeof p === 'string') : [])
+      const savedFiles = saved && Array.isArray(saved.files)
+        ? saved.files.filter((p) => typeof p === 'string')
+        : []
+      const [openFiles, setOpenFiles] = React.useState(
+        savedFiles.map((path) => ({
+          path,
+          name: basename(path),
+          content: '',
+          savedContent: '',
+          dirty: false,
+          loading: true,
+          saving: false,
+          error: null,
+        })))
+      const [activeView, setActiveView] = React.useState(
+        saved && typeof saved.active === 'string' ? saved.active : 'tree')
+
+      // restore contents for files that were open before reload
+      React.useEffect(() => {
+        openFiles.filter((f) => f.loading).forEach((f) => {
+          host.call('tree.read', { path: f.path }).then((res) => {
+            setOpenFiles((prev) => prev.map((x) => x.path === f.path
+              ? (res && res.error
+                ? { ...x, loading: false, error: res.error }
+                : { ...x, loading: false, content: res.content || '', savedContent: res.content || '' })
+              : x))
+          }).catch((err) => {
+            setOpenFiles((prev) => prev.map((x) => x.path === f.path
+              ? { ...x, loading: false, error: String((err && err.message) || err) }
+              : x))
+          })
+        })
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [])
+
+      // persist state (paths only for files, so typing does not rewrite storage)
+      const filesKey = openFiles.map((f) => f.path).join('\u0000')
+      React.useEffect(() => {
+        saveState({
+          open,
+          width,
+          expanded: expandedPaths,
+          files: openFiles.map((f) => f.path),
+          active: activeView,
+        })
+      }, [open, width, expandedPaths, filesKey, activeView])
 
       // follow the active session
       React.useEffect(() => {
@@ -355,6 +454,11 @@ return {
 
       const onSelect = (node) => {
         setSelected(node.path)
+      }
+      const togglePath = (path) => {
+        setExpandedPaths((prev) => (prev.indexOf(path) !== -1
+          ? prev.filter((p) => p !== path)
+          : prev.concat([path])))
       }
 
       // open a file in the in-panel editor
@@ -465,7 +569,7 @@ return {
           className: 'dsw-tree-header-btn',
           key: 'r',
           title: '刷新',
-          onClick: () => setRevision(revision + 1),
+          onClick: () => { childrenCache.clear(); setRevision(revision + 1) },
         }, '↻') : null,
         React.createElement('button', {
           className: 'dsw-tree-header-btn',
@@ -497,7 +601,9 @@ return {
           React.createElement(RootTree, {
             key: root + '#' + revision,
             root: root,
+            expandedPaths: expandedPaths,
             selected: selected,
+            onToggle: togglePath,
             onSelect: onSelect,
             onOpen: onOpen,
           }))
