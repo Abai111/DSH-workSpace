@@ -6,6 +6,9 @@
 //     so only the chat column narrows (the built-in sidebar never moves)
 //   - tree data: package-private RPC to the Host half (tree.root / tree.list)
 //   - opening a file: workspaces.openPath (the app's single open funnel)
+//   - hierarchy: the root's DIRECT children render at the top level (no wrapper
+//     node), matching the workspace import view; folders toggle on single click.
+// Colors follow the official DSH theme tokens (Theme.listTokens + product css).
 return {
   apply(ctx) {
     const slots = ctx.get('slots')
@@ -30,7 +33,8 @@ return {
 .dsw-tree-row{display:flex;align-items:center;gap:4px;padding:1px 6px;border-radius:6px;cursor:pointer;white-space:nowrap;user-select:none;color:var(--dsw-alias-label-primary, #1f2329);}
 .dsw-tree-row:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12));}
 .dsw-tree-row[data-selected=true]{background:var(--dsw-alias-interactive-bg-active, rgba(128,128,128,.2));}
-.dsw-tree-arrow{width:14px;flex:none;text-align:center;opacity:.6;font-size:11px;color:var(--dsw-alias-label-secondary, #57606a);}
+.dsw-tree-arrow{width:14px;flex:none;text-align:center;opacity:.6;font-size:11px;color:var(--dsw-alias-label-secondary, #57606a);cursor:pointer;border-radius:4px;}
+.dsw-tree-arrow:hover{opacity:1;}
 .dsw-tree-icon{flex:none;display:inline-flex;color:var(--dsw-alias-label-secondary, #57606a);}
 .dsw-tree-name{overflow:hidden;text-overflow:ellipsis;}
 .dsw-tree-children{margin-left:14px;}
@@ -62,12 +66,6 @@ return {
       if (parts.length <= 3) return p
       return '…/' + parts.slice(parts.length - 2).join('/')
     }
-    function formatSize(n) {
-      if (n === null || n === undefined) return ''
-      if (n < 1024) return n + ' B'
-      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
-      return (n / 1024 / 1024).toFixed(1) + ' MB'
-    }
     function svgIcon(d) {
       return React.createElement('svg', {
         width: 14,
@@ -84,12 +82,11 @@ return {
     const ICON_FILE = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'
     const ICON_FOLDERTREE = 'M8 5H6a2 2 0 0 0-2 2v9m4-6h12m-12 8h6m2-14h4a2 2 0 0 1 2 2v2m0 0v8a2 2 0 0 1-2 2h-4'
 
-    // ---- one tree node (lazy children) ----
+    // ---- one tree node (lazy children; single click toggles folders) ----
     function TreeNode(props) {
       const node = props.node
-      const depth = props.depth || 0
       const isDir = node.type === 'directory'
-      const [expanded, setExpanded] = React.useState(props.startOpen === true)
+      const [expanded, setExpanded] = React.useState(false)
       const [children, setChildren] = React.useState(null)
       const [loading, setLoading] = React.useState(false)
       const [error, setError] = React.useState(null)
@@ -110,31 +107,28 @@ return {
         })
       }
 
-      React.useEffect(() => {
-        if (isDir && props.startOpen === true && children === null && !loading) loadChildren()
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [])
-
-      const onToggle = (ev) => {
-        ev.stopPropagation()
+      const toggle = (ev) => {
+        if (ev) ev.stopPropagation()
         if (!isDir) return
         if (children === null && !loading) loadChildren()
         setExpanded(!expanded)
       }
-      const onClick = () => {
-        if (isDir) return
+      const onRowClick = (ev) => {
+        if (isDir) return toggle(ev)
         props.onOpen(node)
       }
 
       const row = React.createElement('div', {
         className: 'dsw-tree-row',
         'data-selected': props.selected ? 'true' : 'false',
-        onClick: onClick,
-        onDoubleClick: isDir ? onToggle : undefined,
+        onClick: onRowClick,
         title: node.path,
       }, [
-        React.createElement('span', { className: 'dsw-tree-arrow', key: 'a' },
-          isDir ? (expanded ? '▾' : '▸') : ''),
+        React.createElement('span', {
+          className: 'dsw-tree-arrow',
+          key: 'a',
+          onClick: toggle,
+        }, isDir ? (expanded ? '▾' : '▸') : ''),
         React.createElement('span', { className: 'dsw-tree-icon', key: 'i' },
           svgIcon(isDir ? ICON_FOLDER : ICON_FILE)),
         React.createElement('span', { className: 'dsw-tree-name', key: 'n' },
@@ -151,12 +145,49 @@ return {
           children.map((child) => React.createElement(TreeNode, {
             key: child.path,
             node: child,
-            depth: depth + 1,
+            selected: props.selected === child.path,
             onOpen: props.onOpen,
           }))))
       }
 
       return React.createElement('div', null, [row].concat(kids))
+    }
+
+    // ---- root level: render the workspace's DIRECT children (no wrapper) ----
+    function RootTree(props) {
+      const [children, setChildren] = React.useState(null)
+      const [loading, setLoading] = React.useState(false)
+      const [error, setError] = React.useState(null)
+
+      React.useEffect(() => {
+        let alive = true
+        setLoading(true)
+        setError(null)
+        setChildren(null)
+        host.call('tree.list', { path: props.root }).then((res) => {
+          if (!alive) return
+          if (res && res.error) setError(res.error)
+          else setChildren((res && res.entries) || [])
+          setLoading(false)
+        }).catch((err) => {
+          if (!alive) return
+          setError(String((err && err.message) || err))
+          setLoading(false)
+        })
+        return () => { alive = false }
+      }, [props.root])
+
+      if (loading) return React.createElement('div', { className: 'dsw-tree-loading' }, '加载中…')
+      if (error) return React.createElement('div', { className: 'dsw-tree-error' }, error)
+      if (children === null) return null
+      if (children.length === 0) return React.createElement('div', { className: 'dsw-tree-empty' }, '空目录')
+      return React.createElement('div', { className: 'dsw-tree-children' },
+        children.map((child) => React.createElement(TreeNode, {
+          key: child.path,
+          node: child,
+          selected: props.selected === child.path,
+          onOpen: props.onOpen,
+        })))
     }
 
     // ---- the controller: toggle button + fixed panel ----
@@ -193,7 +224,7 @@ return {
           if (alive) setError(String((err && err.message) || err))
         })
         return () => { alive = false }
-      }, [sessionId, revision])
+      }, [sessionId])
 
       // layout push: anchor the panel to the sidebar's right edge and narrow
       // the center column by the panel width while open
@@ -290,11 +321,10 @@ return {
         body = React.createElement('div', { className: 'dsw-tree-empty' }, '暂无工作区（未选择会话）')
       } else {
         body = React.createElement('div', { className: 'dsw-tree-body' },
-          React.createElement(TreeNode, {
-            node: { name: root.split(/[\\/]/).filter(Boolean).pop() || root, type: 'directory', path: root },
-            depth: 0,
-            startOpen: true,
-            selected: selected === root,
+          React.createElement(RootTree, {
+            key: root + '#' + revision,
+            root: root,
+            selected: selected,
             onOpen: onOpen,
           }))
       }

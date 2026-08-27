@@ -6,18 +6,37 @@
 // Uses ctx.get() with undefined checks (fs / sessions / sandboxPolicy are optional).
 return {
   apply(ctx) {
-    // Resolve the tree root: the current session's cwd, falling back to the
-    // deployment workspace-write root when no session is available.
+    // Resolve the tree root for a session. Preference order:
+    //   1) the imported workspace owning this session (workspaceRegistry,
+    //      canonical realpath — matches the workspace import exactly);
+    //   2) the session's own cwd;
+    //   3) the deployment workspace-write root.
     ctx.effect(() => harness.handle('tree.root', async (args) => {
       const sessionId = args && args.sessionId ? args.sessionId : null
       let root = null
-      const sessions = ctx.get('sessions')
-      if (sessionId && sessions) {
+      const ws = ctx.get('workspaceRegistry')
+      if (sessionId && ws && typeof ws.list === 'function') {
         try {
-          const s = sessions.get(sessionId)
-          root = (s && s.meta && s.meta.cwd) || (s && s.cwd) || null
+          const list = ws.list() || []
+          for (const w of list) {
+            if (w && w.path && w.sessionIds && w.sessionIds.indexOf(sessionId) !== -1) {
+              root = w.path
+              break
+            }
+          }
         } catch (err) {
           root = null
+        }
+      }
+      if (!root) {
+        const sessions = ctx.get('sessions')
+        if (sessionId && sessions) {
+          try {
+            const s = sessions.get(sessionId)
+            root = (s && s.meta && s.meta.cwd) || (s && s.cwd) || null
+          } catch (err) {
+            root = null
+          }
         }
       }
       if (!root) {
