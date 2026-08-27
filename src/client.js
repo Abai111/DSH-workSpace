@@ -113,7 +113,12 @@ return {
         if (children === null && !loading) loadChildren()
         setExpanded(!expanded)
       }
-      const onRowClick = (ev) => {
+      const onRowClick = () => {
+        // single click only selects the row
+        props.onSelect(node)
+      }
+      const onRowDoubleClick = (ev) => {
+        // double click acts: folders toggle, files open
         if (isDir) return toggle(ev)
         props.onOpen(node)
       }
@@ -122,6 +127,7 @@ return {
         className: 'dsw-tree-row',
         'data-selected': props.selected ? 'true' : 'false',
         onClick: onRowClick,
+        onDoubleClick: onRowDoubleClick,
         title: node.path,
       }, [
         React.createElement('span', {
@@ -146,6 +152,7 @@ return {
             key: child.path,
             node: child,
             selected: props.selected === child.path,
+            onSelect: props.onSelect,
             onOpen: props.onOpen,
           }))))
       }
@@ -186,6 +193,7 @@ return {
           key: child.path,
           node: child,
           selected: props.selected === child.path,
+          onSelect: props.onSelect,
           onOpen: props.onOpen,
         })))
     }
@@ -273,6 +281,9 @@ return {
         ev.currentTarget.addEventListener('pointerup', onUp)
       }
 
+      const onSelect = (node) => {
+        setSelected(node.path)
+      }
       const onOpen = (node) => {
         setSelected(node.path)
         if (!workspaces) {
@@ -325,6 +336,7 @@ return {
             key: root + '#' + revision,
             root: root,
             selected: selected,
+            onSelect: onSelect,
             onOpen: onOpen,
           }))
       }
