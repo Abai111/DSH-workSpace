@@ -66,7 +66,11 @@ return {
 .dsw-tree-tab-close:hover{opacity:1;color:var(--dsw-alias-label-primary, #1f2329);}
 .dsw-tree-header-btn{border:none;background:transparent;cursor:pointer;color:var(--dsw-alias-label-secondary, #57606a);font-size:13px;line-height:1;padding:3px 7px;border-radius:6px;flex:none;}
 .dsw-tree-header-btn:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15));color:var(--dsw-alias-label-primary, #1f2329);}
-.dsw-tree-body{flex:1;min-height:0;overflow:auto;padding:6px;font-size:13px;line-height:1.6;font-family:var(--dsw-font-family, inherit);color:var(--dsw-alias-label-primary, #1f2329);}
+.dsw-tree-body{flex:1;min-height:0;overflow:auto;padding:6px;font-size:13px;line-height:1.6;font-family:var(--dsw-font-family, inherit);color:var(--dsw-alias-label-primary, #1f2329);background:var(--dsw-alias-bg-layer-1, #f5f6f7);scrollbar-gutter:stable;}
+.dsw-tree-body::-webkit-scrollbar{width:10px;}
+.dsw-tree-body::-webkit-scrollbar-thumb{background:var(--dsw-alias-scrollbar-bg-l1, rgba(128,128,128,.4));border-radius:5px;}
+.dsw-tree-body::-webkit-scrollbar-thumb:hover{background:var(--dsw-alias-scrollbar-hover-l1, rgba(128,128,128,.6));}
+.dsw-tree-body::-webkit-scrollbar-track{background:transparent;}
 .dsw-tree-row{display:flex;align-items:center;gap:4px;padding:1px 6px;border-radius:6px;cursor:pointer;white-space:nowrap;user-select:none;color:var(--dsw-alias-label-primary, #1f2329);}
 .dsw-tree-row:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12));}
 .dsw-tree-row[data-selected=true]{background:var(--dsw-alias-interactive-bg-active, rgba(128,128,128,.2));}
@@ -269,15 +273,36 @@ return {
         return () => { alive = false }
       }, [props.root])
 
-      // restore the saved scroll position once the tree content is ready
+      // restore the saved scroll position; keep re-applying while the content
+      // is still growing (deep directories load asynchronously) until the
+      // target is reachable — then stop, so user scrolling is never fought.
       React.useEffect(() => {
         const el = elRef.current
         if (!el || loading) return
-        if (restoredRef.current) return
-        restoredRef.current = true
         const top = typeof props.initialScroll === 'number' ? props.initialScroll : 0
-        if (top > 0) el.scrollTop = top
-      }, [children, loading, error])
+        if (top <= 0) {
+          restoredRef.current = true
+          return
+        }
+        const apply = () => {
+          if (restoredRef.current) return
+          const max = el.scrollHeight - el.clientHeight
+          if (max <= 0) return
+          if (top < max) {
+            el.scrollTop = top
+            restoredRef.current = true
+          } else {
+            el.scrollTop = max
+          }
+        }
+        apply()
+        let ro = null
+        try {
+          ro = new ResizeObserver(apply)
+          ro.observe(el)
+        } catch (err) { /* ResizeObserver unavailable: single apply only */ }
+        return () => { if (ro) ro.disconnect() }
+      }, [loading])
 
       let content
       if (loading) content = React.createElement('div', { className: 'dsw-tree-loading' }, '加载中…')
