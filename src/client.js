@@ -32,6 +32,13 @@ return {
 .dsw-tree-tab{border:none;background:transparent;cursor:pointer;font:inherit;font-size:12px;color:var(--dsw-alias-label-secondary, #57606a);padding:3px 8px;border-radius:6px;white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis;}
 .dsw-tree-tab:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15));color:var(--dsw-alias-label-primary, #1f2329);}
 .dsw-tree-tab[data-active=true]{background:var(--dsw-alias-interactive-bg-active, rgba(128,128,128,.2));color:var(--dsw-alias-label-primary, #1f2329);font-weight:600;}
+.dsw-tree-tab-wrap{display:inline-flex;align-items:center;gap:1px;border-radius:6px;max-width:170px;padding:0 2px;flex:none;}
+.dsw-tree-tab-wrap:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15));}
+.dsw-tree-tab-wrap[data-active=true]{background:var(--dsw-alias-interactive-bg-active, rgba(128,128,128,.2));}
+.dsw-tree-tab-wrap .dsw-tree-tab{padding:3px 4px;max-width:130px;border-radius:4px;background:transparent;}
+.dsw-tree-tab-wrap .dsw-tree-tab:hover{background:transparent;}
+.dsw-tree-tab-close{border:none;background:transparent;cursor:pointer;color:var(--dsw-alias-label-secondary, #57606a);font-size:10px;line-height:1;padding:2px 4px;border-radius:4px;flex:none;opacity:.7;}
+.dsw-tree-tab-close:hover{opacity:1;color:var(--dsw-alias-label-primary, #1f2329);}
 .dsw-tree-header-btn{border:none;background:transparent;cursor:pointer;color:var(--dsw-alias-label-secondary, #57606a);font-size:13px;line-height:1;padding:3px 7px;border-radius:6px;flex:none;}
 .dsw-tree-header-btn:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15));color:var(--dsw-alias-label-primary, #1f2329);}
 .dsw-tree-body{flex:1;min-height:0;overflow:auto;padding:6px;font-size:13px;line-height:1.6;font-family:var(--dsw-font-family, inherit);color:var(--dsw-alias-label-primary, #1f2329);}
@@ -333,7 +340,7 @@ return {
         const startW = width
         const onMove = (e) => {
           if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-          setWidth(clampWidth(startW + (startX - e.clientX)))
+          setWidth(clampWidth(startW + (e.clientX - startX)))
         }
         const onUp = (e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -433,13 +440,24 @@ return {
           onClick: () => setActiveView('tree'),
           title: root ? root : '工作树',
         }, '工作树'),
-      ].concat(openFiles.map((f) => React.createElement('button', {
-        className: 'dsw-tree-tab',
+      ].concat(openFiles.map((f) => React.createElement('span', {
+        className: 'dsw-tree-tab-wrap',
         key: f.path,
         'data-active': activeView === f.path ? 'true' : 'false',
-        onClick: () => setActiveView(f.path),
-        title: f.path,
-      }, f.name + (f.dirty ? ' ●' : ''))))
+      }, [
+        React.createElement('button', {
+          className: 'dsw-tree-tab',
+          key: 't',
+          onClick: () => setActiveView(f.path),
+          title: f.path,
+        }, f.name + (f.dirty ? ' ●' : '')),
+        React.createElement('button', {
+          className: 'dsw-tree-tab-close',
+          key: 'x',
+          title: '关闭 ' + f.name,
+          onClick: (e) => { e.stopPropagation(); closeFile(f.path) },
+        }, '✕'),
+      ])))
 
       const header = React.createElement('div', { className: 'dsw-tree-header' }, [
         React.createElement('div', { className: 'dsw-tree-tabs', key: 'tabs' }, tabs),
@@ -449,12 +467,6 @@ return {
           title: '刷新',
           onClick: () => setRevision(revision + 1),
         }, '↻') : null,
-        activeView !== 'tree' ? React.createElement('button', {
-          className: 'dsw-tree-header-btn',
-          key: 'x',
-          title: '关闭文件',
-          onClick: () => closeFile(activeView),
-        }, '✕') : null,
         React.createElement('button', {
           className: 'dsw-tree-header-btn',
           key: 'p',
