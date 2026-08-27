@@ -4,17 +4,19 @@
 //   - panel: fixed, anchored to the sidebar column's right edge
 //   - layout push: the center column's grid item gets margin-left = panel width,
 //     so only the chat column narrows (the built-in sidebar never moves)
-//   - tree data: package-private RPC to the Host half (tree.root / tree.list)
-//   - opening a file: workspaces.openPath (the app's single open funnel)
+//   - tree data: package-private RPC to the Host half (tree.root / tree.list /
+//     tree.read / tree.write)
 //   - hierarchy: the root's DIRECT children render at the top level (no wrapper
-//     node), matching the workspace import view; folders toggle on single click.
+//     node), matching the workspace import view.
+//   - interaction: single click on the arrow toggles a folder; a single row
+//     click selects; double-click toggles folders and opens files in the
+//     in-panel preview/editor (tab chips switch between tree and files).
 // Colors follow the official DSH theme tokens (Theme.listTokens + product css).
 return {
   apply(ctx) {
     const slots = ctx.get('slots')
     if (slots === undefined) return
     const sessions = ctx.get('sessions')
-    const workspaces = ctx.get('workspaces')
 
     const PANEL_MIN = 200
     const PANEL_MAX = 560
@@ -25,9 +27,12 @@ return {
 .dsw-tree-toggle{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:none;background:transparent;color:var(--dsw-alias-label-primary, #1f2329);cursor:pointer;font:inherit;border-radius:6px;}
 .dsw-tree-toggle:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15));}
 .dsw-tree-panel{position:fixed;top:0;bottom:0;z-index:30;display:flex;flex-direction:column;box-sizing:border-box;background:var(--dsw-alias-bg-layer-1, #f5f6f7);color:var(--dsw-alias-label-primary, #1f2329);border-right:1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.3));box-shadow:var(--dsw-shadow-lv2, 2px 0 16px rgba(0,0,0,.12));overflow:hidden;}
-.dsw-tree-header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.2));flex:none;font-weight:600;font-size:13px;font-family:var(--dsw-font-family, inherit);}
-.dsw-tree-header-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary, #1f2329);}
-.dsw-tree-header-btn{border:none;background:transparent;cursor:pointer;color:var(--dsw-alias-label-secondary, #57606a);font-size:13px;line-height:1;padding:3px 7px;border-radius:6px;}
+.dsw-tree-header{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.2));flex:none;font-size:13px;font-family:var(--dsw-font-family, inherit);}
+.dsw-tree-tabs{display:flex;align-items:center;gap:2px;flex:1;min-width:0;overflow:hidden;}
+.dsw-tree-tab{border:none;background:transparent;cursor:pointer;font:inherit;font-size:12px;color:var(--dsw-alias-label-secondary, #57606a);padding:3px 8px;border-radius:6px;white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis;}
+.dsw-tree-tab:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15));color:var(--dsw-alias-label-primary, #1f2329);}
+.dsw-tree-tab[data-active=true]{background:var(--dsw-alias-interactive-bg-active, rgba(128,128,128,.2));color:var(--dsw-alias-label-primary, #1f2329);font-weight:600;}
+.dsw-tree-header-btn{border:none;background:transparent;cursor:pointer;color:var(--dsw-alias-label-secondary, #57606a);font-size:13px;line-height:1;padding:3px 7px;border-radius:6px;flex:none;}
 .dsw-tree-header-btn:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15));color:var(--dsw-alias-label-primary, #1f2329);}
 .dsw-tree-body{flex:1;min-height:0;overflow:auto;padding:6px;font-size:13px;line-height:1.6;font-family:var(--dsw-font-family, inherit);color:var(--dsw-alias-label-primary, #1f2329);}
 .dsw-tree-row{display:flex;align-items:center;gap:4px;padding:1px 6px;border-radius:6px;cursor:pointer;white-space:nowrap;user-select:none;color:var(--dsw-alias-label-primary, #1f2329);}
@@ -42,6 +47,15 @@ return {
 .dsw-tree-error{padding:6px 8px;color:var(--dsw-alias-state-error-primary, #e5484d);font-size:12px;}
 .dsw-tree-resize{position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:2;}
 .dsw-tree-resize:hover{background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.25));}
+.dsw-tree-editor-wrap{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base, #fff);}
+.dsw-tree-editor{flex:1;min-height:0;resize:none;border:none;outline:none;background:transparent;color:var(--dsw-alias-label-primary, #1f2329);font-family:var(--dsw-font-mono, monospace);font-size:12px;line-height:1.6;padding:10px 12px;box-sizing:border-box;white-space:pre;overflow:auto;}
+.dsw-tree-editor-footer{display:flex;align-items:center;gap:8px;padding:6px 12px;border-top:1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.2));flex:none;font-size:12px;font-family:var(--dsw-font-family, inherit);}
+.dsw-tree-editor-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary, #57606a);flex:1;}
+.dsw-tree-editor-status{color:var(--dsw-alias-label-secondary, #57606a);flex:none;}
+.dsw-tree-editor-status[data-tone=error]{color:var(--dsw-alias-state-error-primary, #e5484d);}
+.dsw-tree-save{border:1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.3));background:transparent;color:var(--dsw-alias-label-primary, #1f2329);padding:2px 14px;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;flex:none;}
+.dsw-tree-save:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15));}
+.dsw-tree-save:disabled{opacity:.5;cursor:default;}
 #root :has(> [data-slot="conversation"]){transition:margin-left var(--ds-transition-duration-slow, 240ms) var(--ds-ease-in-out, ease);}
 `))
 
@@ -66,6 +80,11 @@ return {
       if (parts.length <= 3) return p
       return '…/' + parts.slice(parts.length - 2).join('/')
     }
+    function basename(p) {
+      if (!p) return ''
+      const parts = p.split(/[\\/]/).filter(Boolean)
+      return parts[parts.length - 1] || p
+    }
     function svgIcon(d) {
       return React.createElement('svg', {
         width: 14,
@@ -82,7 +101,7 @@ return {
     const ICON_FILE = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'
     const ICON_FOLDERTREE = 'M8 5H6a2 2 0 0 0-2 2v9m4-6h12m-12 8h6m2-14h4a2 2 0 0 1 2 2v2m0 0v8a2 2 0 0 1-2 2h-4'
 
-    // ---- one tree node (lazy children; single click toggles folders) ----
+    // ---- one tree node (lazy children) ----
     function TreeNode(props) {
       const node = props.node
       const isDir = node.type === 'directory'
@@ -118,7 +137,7 @@ return {
         props.onSelect(node)
       }
       const onRowDoubleClick = (ev) => {
-        // double click acts: folders toggle, files open
+        // double click acts: folders toggle, files open in the editor
         if (isDir) return toggle(ev)
         props.onOpen(node)
       }
@@ -198,6 +217,49 @@ return {
         })))
     }
 
+    // ---- plain-text preview/editor ----
+    function EditorView(props) {
+      const file = props.file
+      const onKeyDown = (e) => {
+        if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
+          e.preventDefault()
+          props.onSave(file)
+        }
+      }
+      const status = file.loading
+        ? '加载中…'
+        : file.error
+          ? file.error
+          : file.saving
+            ? '保存中…'
+            : file.dirty
+              ? '未保存修改（Ctrl+S）'
+              : '已保存'
+      const textarea = React.createElement('textarea', {
+        className: 'dsw-tree-editor',
+        value: file.loading ? '' : file.content,
+        spellCheck: false,
+        readOnly: file.loading,
+        onChange: (e) => props.onChange(file.path, e.target.value),
+        onKeyDown: onKeyDown,
+      })
+      const footer = React.createElement('div', { className: 'dsw-tree-editor-footer' }, [
+        React.createElement('span', { className: 'dsw-tree-editor-path', key: 'p' }, truncatePath(file.path)),
+        React.createElement('span', {
+          className: 'dsw-tree-editor-status',
+          key: 's',
+          'data-tone': file.error ? 'error' : 'normal',
+        }, status),
+        React.createElement('button', {
+          className: 'dsw-tree-save',
+          key: 'b',
+          onClick: () => props.onSave(file),
+          disabled: file.loading || file.saving || !file.dirty,
+        }, '保存'),
+      ])
+      return React.createElement('div', { className: 'dsw-tree-editor-wrap' }, [textarea, footer])
+    }
+
     // ---- the controller: toggle button + fixed panel ----
     function TreePanelController() {
       const [open, setOpen] = React.useState(false)
@@ -208,6 +270,9 @@ return {
       const [selected, setSelected] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [revision, setRevision] = React.useState(0)
+      // editor state: open files + active view ('tree' or a file path)
+      const [openFiles, setOpenFiles] = React.useState([])
+      const [activeView, setActiveView] = React.useState('tree')
 
       // follow the active session
       React.useEffect(() => {
@@ -284,15 +349,67 @@ return {
       const onSelect = (node) => {
         setSelected(node.path)
       }
+
+      // open a file in the in-panel editor
       const onOpen = (node) => {
         setSelected(node.path)
-        if (!workspaces) {
-          setError('workspaces service unavailable')
+        const existing = openFiles.find((f) => f.path === node.path)
+        if (existing) {
+          setActiveView(node.path)
           return
         }
-        workspaces.openPath(node.path).catch((err) => {
-          setError(String((err && err.message) || err))
+        const file = {
+          path: node.path,
+          name: node.name,
+          content: '',
+          savedContent: '',
+          dirty: false,
+          loading: true,
+          saving: false,
+          error: null,
+        }
+        setOpenFiles((prev) => prev.concat([file]))
+        setActiveView(node.path)
+        host.call('tree.read', { path: node.path }).then((res) => {
+          setOpenFiles((prev) => prev.map((f) => f.path === node.path
+            ? (res && res.error
+              ? { ...f, loading: false, error: res.error }
+              : { ...f, loading: false, content: res.content || '', savedContent: res.content || '' })
+            : f))
+        }).catch((err) => {
+          setOpenFiles((prev) => prev.map((f) => f.path === node.path
+            ? { ...f, loading: false, error: String((err && err.message) || err) }
+            : f))
         })
+      }
+
+      const onChange = (path, content) => {
+        setOpenFiles((prev) => prev.map((f) => f.path === path
+          ? { ...f, content, dirty: content !== f.savedContent }
+          : f))
+      }
+
+      const onSave = (file) => {
+        if (!file || file.loading || file.saving || !file.dirty) return
+        setOpenFiles((prev) => prev.map((f) => f.path === file.path
+          ? { ...f, saving: true, error: null }
+          : f))
+        host.call('tree.write', { path: file.path, content: file.content }).then((res) => {
+          setOpenFiles((prev) => prev.map((f) => f.path === file.path
+            ? (res && res.error
+              ? { ...f, saving: false, error: res.error }
+              : { ...f, saving: false, savedContent: f.content, dirty: false })
+            : f))
+        }).catch((err) => {
+          setOpenFiles((prev) => prev.map((f) => f.path === file.path
+            ? { ...f, saving: false, error: String((err && err.message) || err) }
+            : f))
+        })
+      }
+
+      const closeFile = (path) => {
+        setOpenFiles((prev) => prev.filter((f) => f.path !== path))
+        if (activeView === path) setActiveView('tree')
       }
 
       // ---- toggle button (sidebar footer action) ----
@@ -307,26 +424,59 @@ return {
 
       if (!open) return button
 
-      // ---- panel ----
-      const header = React.createElement('div', { className: 'dsw-tree-header' }, [
-        React.createElement('span', { className: 'dsw-tree-header-title', key: 't' },
-          root ? truncatePath(root) : '工作树'),
+      // ---- header: tab chips + actions ----
+      const tabs = [
         React.createElement('button', {
+          className: 'dsw-tree-tab',
+          key: 'tree',
+          'data-active': activeView === 'tree' ? 'true' : 'false',
+          onClick: () => setActiveView('tree'),
+          title: root ? root : '工作树',
+        }, '工作树'),
+      ].concat(openFiles.map((f) => React.createElement('button', {
+        className: 'dsw-tree-tab',
+        key: f.path,
+        'data-active': activeView === f.path ? 'true' : 'false',
+        onClick: () => setActiveView(f.path),
+        title: f.path,
+      }, f.name + (f.dirty ? ' ●' : ''))))
+
+      const header = React.createElement('div', { className: 'dsw-tree-header' }, [
+        React.createElement('div', { className: 'dsw-tree-tabs', key: 'tabs' }, tabs),
+        activeView === 'tree' ? React.createElement('button', {
           className: 'dsw-tree-header-btn',
           key: 'r',
           title: '刷新',
           onClick: () => setRevision(revision + 1),
-        }, '↻'),
-        React.createElement('button', {
+        }, '↻') : null,
+        activeView !== 'tree' ? React.createElement('button', {
           className: 'dsw-tree-header-btn',
           key: 'x',
-          title: '关闭',
+          title: '关闭文件',
+          onClick: () => closeFile(activeView),
+        }, '✕') : null,
+        React.createElement('button', {
+          className: 'dsw-tree-header-btn',
+          key: 'p',
+          title: '关闭面板',
           onClick: () => setOpen(false),
-        }, '✕'),
+        }, '×'),
       ])
 
+      // ---- body ----
       let body
-      if (error) {
+      if (activeView !== 'tree') {
+        const file = openFiles.find((f) => f.path === activeView)
+        if (file) {
+          body = React.createElement(EditorView, {
+            file: file,
+            onChange: onChange,
+            onSave: onSave,
+          })
+        } else {
+          body = React.createElement('div', { className: 'dsw-tree-empty' }, '文件已关闭')
+        }
+      } else if (error) {
         body = React.createElement('div', { className: 'dsw-tree-error' }, error)
       } else if (root === null) {
         body = React.createElement('div', { className: 'dsw-tree-empty' }, '暂无工作区（未选择会话）')

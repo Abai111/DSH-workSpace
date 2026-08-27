@@ -6,6 +6,7 @@
 // Uses ctx.get() with undefined checks (fs / sessions / sandboxPolicy are optional).
 return {
   apply(ctx) {
+    const READ_LIMIT = 512 * 1024 // 512 KB cap for in-panel preview
     // Resolve the tree root for a session. Preference order:
     //   1) the imported workspace owning this session (workspaceRegistry,
     //      canonical realpath — matches the workspace import exactly);
@@ -82,6 +83,47 @@ return {
           kind: info.type,
           size: typeof info.size === 'number' ? info.size : null,
         }
+      } catch (err) {
+        return { error: String((err && err.message) || err) }
+      }
+    }))
+
+    // Read one text file for preview/editing (size-capped).
+    ctx.effect(() => harness.handle('tree.read', async (args) => {
+      const path = args && args.path ? args.path : null
+      if (!path) return { error: 'missing path' }
+      const fs = ctx.get('fs')
+      if (!fs) return { error: 'fs service unavailable' }
+      try {
+        const target = await fs.resolve(path)
+        const info = await fs.stat(target)
+        if (!info) return { error: 'not found' }
+        if (info.type !== 'file') return { error: 'not a file' }
+        if (typeof info.size === 'number' && info.size > READ_LIMIT) {
+          return { error: '文件过大（>' + Math.round(READ_LIMIT / 1024) + ' KB），暂不支持预览' }
+        }
+        const content = await fs.readText(target)
+        return {
+          content,
+          size: typeof info.size === 'number' ? info.size : null,
+        }
+      } catch (err) {
+        return { error: String((err && err.message) || err) }
+      }
+    }))
+
+    // Write a text file (unconditional create-or-replace).
+    ctx.effect(() => harness.handle('tree.write', async (args) => {
+      const path = args && args.path ? args.path : null
+      if (!path) return { error: 'missing path' }
+      const content = args && typeof args.content === 'string' ? args.content : null
+      if (content === null) return { error: 'missing content' }
+      const fs = ctx.get('fs')
+      if (!fs) return { error: 'fs service unavailable' }
+      try {
+        const target = await fs.resolve(path)
+        await fs.writeText(target, content)
+        return { ok: true }
       } catch (err) {
         return { error: String((err && err.message) || err) }
       }
