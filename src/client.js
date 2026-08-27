@@ -236,6 +236,8 @@ return {
       const [children, setChildren] = React.useState(null)
       const [loading, setLoading] = React.useState(false)
       const [error, setError] = React.useState(null)
+      const elRef = React.useRef(null)
+      const restoredRef = React.useRef(false)
 
       React.useEffect(() => {
         let alive = true
@@ -267,11 +269,22 @@ return {
         return () => { alive = false }
       }, [props.root])
 
-      if (loading) return React.createElement('div', { className: 'dsw-tree-loading' }, '加载中…')
-      if (error) return React.createElement('div', { className: 'dsw-tree-error' }, error)
-      if (children === null) return null
-      if (children.length === 0) return React.createElement('div', { className: 'dsw-tree-empty' }, '空目录')
-      return React.createElement('div', { className: 'dsw-tree-children' },
+      // restore the saved scroll position once the tree content is ready
+      React.useEffect(() => {
+        const el = elRef.current
+        if (!el || loading) return
+        if (restoredRef.current) return
+        restoredRef.current = true
+        const top = typeof props.initialScroll === 'number' ? props.initialScroll : 0
+        if (top > 0) el.scrollTop = top
+      }, [children, loading, error])
+
+      let content
+      if (loading) content = React.createElement('div', { className: 'dsw-tree-loading' }, '加载中…')
+      else if (error) content = React.createElement('div', { className: 'dsw-tree-error' }, error)
+      else if (children === null) content = null
+      else if (children.length === 0) content = React.createElement('div', { className: 'dsw-tree-empty' }, '空目录')
+      else content = React.createElement('div', { className: 'dsw-tree-children' },
         children.map((child) => React.createElement(TreeNode, {
           key: child.path,
           node: child,
@@ -282,6 +295,12 @@ return {
           onSelect: props.onSelect,
           onOpen: props.onOpen,
         })))
+
+      return React.createElement('div', {
+        className: 'dsw-tree-body',
+        ref: (el) => { elRef.current = el },
+        onScroll: (e) => props.onScroll(e.currentTarget.scrollTop),
+      }, content)
     }
 
     // ---- plain-text preview/editor ----
@@ -357,6 +376,9 @@ return {
         })))
       const [activeView, setActiveView] = React.useState(
         saved && typeof saved.active === 'string' ? saved.active : 'tree')
+      // tree scroll memory (throttled localStorage writes via rAF)
+      const treeScrollRef = React.useRef(saved && typeof saved.scroll === 'number' ? saved.scroll : 0)
+      const scrollRafRef = React.useRef(null)
 
       // restore contents for files that were open before reload
       React.useEffect(() => {
@@ -385,6 +407,7 @@ return {
           expanded: expandedPaths,
           files: openFiles.map((f) => f.path),
           active: activeView,
+          scroll: treeScrollRef.current,
         })
       }, [open, width, expandedPaths, filesKey, activeView])
 
@@ -467,6 +490,16 @@ return {
         setExpandedPaths((prev) => (prev.indexOf(path) !== -1
           ? prev.filter((p) => p !== path)
           : prev.concat([path])))
+      }
+      // remember the tree's scroll position (at most one localStorage write per frame)
+      const onTreeScroll = (top) => {
+        treeScrollRef.current = top
+        if (scrollRafRef.current !== null) return
+        scrollRafRef.current = requestAnimationFrame(() => {
+          scrollRafRef.current = null
+          const s = loadState() || {}
+          saveState(Object.assign({}, s, { scroll: treeScrollRef.current }))
+        })
       }
 
       // open a file in the in-panel editor
@@ -605,16 +638,17 @@ return {
       } else if (root === null) {
         body = React.createElement('div', { className: 'dsw-tree-empty' }, '暂无工作区（未选择会话）')
       } else {
-        body = React.createElement('div', { className: 'dsw-tree-body' },
-          React.createElement(RootTree, {
-            key: root + '#' + revision,
-            root: root,
-            expandedPaths: expandedPaths,
-            selected: selected,
-            onToggle: togglePath,
-            onSelect: onSelect,
-            onOpen: onOpen,
-          }))
+        body = React.createElement(RootTree, {
+          key: root + '#' + revision,
+          root: root,
+          expandedPaths: expandedPaths,
+          selected: selected,
+          initialScroll: treeScrollRef.current,
+          onScroll: onTreeScroll,
+          onToggle: togglePath,
+          onSelect: onSelect,
+          onOpen: onOpen,
+        })
       }
 
       const panel = React.createElement('div', {
